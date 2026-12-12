@@ -117,6 +117,7 @@ export class TauriSetlistRepository implements SetlistRepository {
   }
 
   async create(setlist: Setlist) {
+    await this.validateScoreReferences(setlist)
     const setlists = await this.client.loadSetlists()
     if (setlists.some((existing) => existing.id === setlist.id)) throw new Error(`Setlist already exists: ${setlist.id}`)
     await this.client.saveSetlists([...setlists, setlist])
@@ -127,6 +128,7 @@ export class TauriSetlistRepository implements SetlistRepository {
   }
 
   async update(setlist: Setlist) {
+    await this.validateScoreReferences(setlist)
     const setlists = await this.client.loadSetlists()
     if (!setlists.some((existing) => existing.id === setlist.id)) throw new Error(`Setlist not found: ${setlist.id}`)
     await this.client.saveSetlists(setlists.map((existing) => (existing.id === setlist.id ? setlist : existing)))
@@ -138,6 +140,13 @@ export class TauriSetlistRepository implements SetlistRepository {
 
   list() {
     return this.client.loadSetlists()
+  }
+
+  private async validateScoreReferences(setlist: Setlist) {
+    const scores = await this.client.loadLibrary()
+    const scoreIds = new Set(scores.map((score) => score.id))
+    const missing = setlist.scoreIds.find((scoreId) => !scoreIds.has(scoreId))
+    if (missing) throw new Error(`Score not found in library: ${missing}`)
   }
 }
 

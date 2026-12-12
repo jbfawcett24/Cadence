@@ -114,8 +114,26 @@ test('setlists preserve ordered score IDs across persistence', async () => {
     updatedAt: '2026-09-28T00:00:00.000Z',
   }
 
+  await new TauriScoreRepository(client).create(score)
+  await new TauriScoreRepository(client).create({ ...score, id: 'score-2', title: 'Second Score' })
   await repository.create(setlist)
   assert.deepEqual((await repository.get(setlist.id))?.scoreIds, ['score-1', 'score-2'])
+})
+
+test('setlists reject score IDs that are not in the library', async () => {
+  const client = new MemoryCommandClient()
+  const repository = new TauriSetlistRepository(client)
+
+  await assert.rejects(
+    repository.create({
+      id: 'setlist-1',
+      name: 'Rehearsal',
+      scoreIds: ['missing-score'],
+      createdAt: '2026-09-28T00:00:00.000Z',
+      updatedAt: '2026-09-28T00:00:00.000Z',
+    }),
+    /Score not found in library: missing-score/,
+  )
 })
 
 test('annotation repository preserves page-organized strokes', async () => {

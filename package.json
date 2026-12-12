@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:tauri": "tauri build",
     "lint": "eslint .",
     "test:contracts": "node --test tests/persistence.test.ts",
     "preview": "vite preview",
@@ -17,6 +18,8 @@
     "@phosphor-icons/react": "^2.1.10",
     "@tauri-apps/api": "2.11.0",
     "@tauri-apps/plugin-dialog": "2.7.3",
+    "fuse.js": "^7.5.0",
+    "opensheetmusicdisplay": "^3.0.0",
     "pdfjs-dist": "^4.10.38",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"

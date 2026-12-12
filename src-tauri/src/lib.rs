@@ -433,7 +433,7 @@ mod commands {
 
     #[tauri::command]
     pub fn save_setlists(app: AppHandle, contents: String) -> Result<(), String> {
-        validate_json_array(&contents, "setlists")?;
+        validate_setlists(&app, &contents)?;
         save_json(&app, "setlists.json", contents)
     }
 
@@ -528,6 +528,45 @@ mod commands {
                     Err(format!("{kind} JSON must be an array"))
                 }
             })
+    }
+
+    fn validate_setlists(app: &AppHandle, contents: &str) -> Result<(), String> {
+        let value: serde_json::Value = serde_json::from_str(contents)
+            .map_err(|error| format!("invalid setlists JSON: {error}"))?;
+        let setlists = value
+            .as_array()
+            .ok_or_else(|| "setlists JSON must be an array".to_string())?;
+        let scores = load_array(app, "library.json", "library")?;
+        let score_ids: HashSet<&str> = scores.iter().filter_map(record_id).collect();
+
+        for setlist in setlists {
+            if setlist
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .is_none()
+                || setlist
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .is_none()
+            {
+                return Err("each setlist must have string id and name fields".to_string());
+            }
+            let score_ids_in_setlist = setlist
+                .get("scoreIds")
+                .and_then(serde_json::Value::as_array)
+                .ok_or_else(|| "each setlist must have a scoreIds array".to_string())?;
+            for score_id in score_ids_in_setlist {
+                let score_id = score_id
+                    .as_str()
+                    .ok_or_else(|| "setlist scoreIds must contain strings".to_string())?;
+                if !score_ids.contains(score_id) {
+                    return Err(format!(
+                        "setlist references score not found in library: {score_id}"
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     #[tauri::command]

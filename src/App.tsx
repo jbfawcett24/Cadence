@@ -14,6 +14,7 @@ import ImportScoreForm from './components/ImportScoreForm'
 import Toast from './components/Toast'
 import FormInput from './components/FormInput'
 import type { LibraryFolderNode } from './shared/types'
+import SearchBar from './components/SearchBar.tsx'
 
 const cadence = createFrontendApi()
 
@@ -37,6 +38,7 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState('')
   const [mode, setMode] = useState<'grid' | 'row'>('grid')
   const [isBackDropTarget, setIsBackDropTarget] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
 
   const handleCurrentFolderChange = useCallback((folderId: string | null) => {
     setCurrentFolderId(folderId)
@@ -260,6 +262,7 @@ export default function App() {
       />
       <PageHeader
         title="Library"
+        center={<SearchBar value={searchQuery} onChange={setSearchQuery} />}
         actions={
           <>
             {currentFolderId !== null && (
@@ -269,7 +272,7 @@ export default function App() {
                 variant='primary'
                 onDragOver={handleBackDragOver}
                 onDragLeave={handleBackDragLeave}
-                onDrop={(event) => void handleBackDrop(event).catch(() => {})}
+                onDrop={(event) => void handleBackDrop(event).catch(() => { })}
                 onClick={handleBack}
                 isDropTarget={isBackDropTarget}
               />
@@ -385,6 +388,7 @@ export default function App() {
       </Modal>
       <LibraryList
         refreshToken={libraryRefreshToken}
+        onLibraryChange={() => setLibraryRefreshToken((token) => token + 1)}
         onSelectScore={setSelectedScoreId}
         onCurrentFolderChange={handleCurrentFolderChange}
         folderPath={folderPath}
@@ -395,6 +399,7 @@ export default function App() {
           if (!isDragging) setIsBackDropTarget(false)
         }}
         mode={mode}
+        searchQuery={searchQuery}
       />
     </div>
   )

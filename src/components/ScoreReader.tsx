@@ -6,6 +6,16 @@ import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api'
 import '../App.css'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { OpenSheetMusicDisplay } from 'opensheetmusicdisplay'
+import PageHeader from './PageHeader'
+import IconButton from './IconButton'
+import {
+  ArrowBendUpLeftIcon,
+  EraserIcon,
+  HighlighterIcon,
+  HandIcon,
+  PencilSimpleIcon,
+} from '@phosphor-icons/react'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -16,21 +26,29 @@ interface ScoreReaderProps {
   onBack: () => void
 }
 
+type PointerKind = 'stylus' | 'touch' | 'mouse' | 'unknown'
+type ReaderInputMode = 'pen' | 'highlighter' | 'touch' | 'eraser'
+
 export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
   const [score, setScore] = useState<Score>()
   const [fileUrl, setFileUrl] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
-  const [inputMode, setInputMode] = useState<'pen' | 'touch' | 'eraser'>('pen')
+  const [isRenderingMusicXml, setIsRenderingMusicXml] = useState(false)
+  const [inputMode, setInputMode] = useState<ReaderInputMode>('touch')
   const [currentPage, setCurrentPage] = useState(1)
   const [pageCount, setPageCount] = useState(0)
   const [annotationsReady, setAnnotationsReady] = useState(false)
   const [viewportRevision, setViewportRevision] = useState(0)
   const [zoomLevel, setZoomLevel] = useState(1)
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 })
-  const inputModeRef = useRef<'pen' | 'touch' | 'eraser'>('pen')
+  const [isHeaderVisible, setIsHeaderVisible] = useState(true)
+  const inputModeRef = useRef<ReaderInputMode>('touch')
   const pagesContainerRef = useRef<HTMLDivElement>(null)
+  const musicXmlStagingRef = useRef<HTMLDivElement>(null)
   const navigationStartRef = useRef<{ x: number; y: number } | undefined>(undefined)
   const pdfRef = useRef<PDFDocumentProxy | null>(null)
+  const musicXmlRef = useRef<OpenSheetMusicDisplay | null>(null)
+  const musicXmlPagesRef = useRef<SVGSVGElement[]>([])
   const annotationsRef = useRef<AnnotationDocument | null>(null)
   const renderedPagesRef = useRef(new Map<number, HTMLCanvasElement>())
   const renderingPagesRef = useRef(new Map<number, Promise<HTMLCanvasElement>>())
@@ -48,6 +66,34 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
   const panStartRef = useRef<{ x: number; y: number; pan: { x: number; y: number } } | null>(null)
   const wasPinchingRef = useRef(false)
   const wasPanningRef = useRef(false)
+  // Tauri/WebView can report a stylus as `mouse`. Classify each pointer once
+  // at pointerdown and use that same classification until it is released.
+  const pointerKindsRef = useRef(new Map<number, PointerKind>())
+  const headerHideTimerRef = useRef<number | undefined>(undefined)
+
+  function scheduleHeaderHide() {
+    if (headerHideTimerRef.current !== undefined) {
+      window.clearTimeout(headerHideTimerRef.current)
+    }
+    headerHideTimerRef.current = window.setTimeout(() => {
+      setIsHeaderVisible(false)
+      headerHideTimerRef.current = undefined
+    }, 2000)
+  }
+
+  function showHeader() {
+    setIsHeaderVisible(true)
+    scheduleHeaderHide()
+  }
+
+  useEffect(() => {
+    scheduleHeaderHide()
+    return () => {
+      if (headerHideTimerRef.current !== undefined) {
+        window.clearTimeout(headerHideTimerRef.current)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -86,6 +132,65 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
         `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomLevel})`
     }
   }, [panOffset, zoomLevel])
+
+  useEffect(() => {
+    if (!fileUrl || score?.format !== 'musicxml' || !musicXmlStagingRef.current) return
+
+    let cancelled = false
+    const staging = musicXmlStagingRef.current
+    const osmd = new OpenSheetMusicDisplay(staging, {
+      backend: 'svg',
+      autoResize: false,
+      pageFormat: 'A4_P',
+      pageBackgroundColor: '#ffffff',
+    })
+    musicXmlRef.current = osmd
+    musicXmlPagesRef.current = []
+    setErrorMessage('')
+    setIsRenderingMusicXml(true)
+    setAnnotationsReady(false)
+    setPageCount(0)
+
+    async function loadMusicXml() {
+      try {
+        const response = await fetch(fileUrl)
+        if (!response.ok) throw new Error(`Could not load MusicXML file (${response.status}).`)
+        await osmd.load(await response.blob())
+        if (cancelled) return
+
+        osmd.render()
+        const renderedPages = [...staging.querySelectorAll('svg')]
+          .filter((svg) => !svg.parentElement?.closest('svg'))
+          .map((svg) => svg.cloneNode(true) as SVGSVGElement)
+        if (renderedPages.length === 0) throw new Error('The MusicXML file did not produce any pages.')
+
+        const annotations = await cadence.services.annotations.load(scoreId)
+        if (cancelled) return
+        musicXmlPagesRef.current = renderedPages
+        annotationsRef.current = annotations
+        setPageCount(renderedPages.length)
+        setAnnotationsReady(true)
+        setIsRenderingMusicXml(false)
+      } catch (error) {
+        if (!cancelled) {
+          setIsRenderingMusicXml(false)
+          setErrorMessage(error instanceof Error ? error.message : 'The MusicXML file could not be rendered.')
+        }
+      }
+    }
+
+    void loadMusicXml()
+
+    return () => {
+      cancelled = true
+      musicXmlPagesRef.current = []
+      annotationsRef.current = null
+      musicXmlRef.current = null
+      osmd.destroy()
+      staging.replaceChildren()
+      setIsRenderingMusicXml(false)
+    }
+  }, [fileUrl, score?.format, scoreId])
 
   useEffect(() => {
     if (!fileUrl || score?.format !== 'pdf') return
@@ -128,7 +233,94 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
   }, [fileUrl, score?.format, scoreId])
 
   useEffect(() => {
-    if (!fileUrl || score?.format !== 'pdf' || !pagesContainerRef.current) return
+    if (!annotationsReady || score?.format !== 'musicxml' || !pagesContainerRef.current) return
+
+    const sourceSvg = musicXmlPagesRef.current[currentPage - 1]
+    const annotations = annotationsRef.current
+    if (!sourceSvg || !annotations) return
+
+    const pagesContainer = pagesContainerRef.current
+    try {
+      pagesContainer.replaceChildren()
+
+      const pageContainer = document.createElement('div')
+      const pageContent = document.createElement('div')
+      const scoreSvg = sourceSvg.cloneNode(true) as SVGSVGElement
+      const highlighterCanvas = document.createElement('canvas')
+      const inkCanvas = document.createElement('canvas')
+      const highlighterContext = highlighterCanvas.getContext('2d')
+      const inkCanvasContext = inkCanvas.getContext('2d')
+      if (!highlighterContext || !inkCanvasContext) {
+        throw new Error('Could not create MusicXML annotation canvases.')
+      }
+
+      const viewBox = getSvgViewBox(sourceSvg)
+      const fitScale = Math.min(
+      pagesContainer.clientWidth / viewBox.width,
+      pagesContainer.clientHeight / viewBox.height,
+      )
+      if (!Number.isFinite(fitScale) || fitScale <= 0) {
+        throw new Error('The MusicXML reader has no visible page area.')
+      }
+      const pixelRatio = Math.min(window.devicePixelRatio || 1, 2)
+      const pageWidth = viewBox.width * fitScale
+      const pageHeight = viewBox.height * fitScale
+
+      scoreSvg.setAttribute('width', `${pageWidth}`)
+      scoreSvg.setAttribute('height', `${pageHeight}`)
+      scoreSvg.style.width = `${pageWidth}px`
+      scoreSvg.style.height = `${pageHeight}px`
+      scoreSvg.style.display = 'block'
+
+      pageContent.className = 'score-reader-page-content'
+      pageContent.style.width = `${pageWidth}px`
+      pageContent.style.height = `${pageHeight}px`
+      pageContent.style.transform =
+      `translate(${panRef.current.x}px, ${panRef.current.y}px) scale(${zoomRef.current})`
+      pageContainer.className = 'score-reader-page score-reader-musicxml-page'
+
+      for (const canvas of [highlighterCanvas, inkCanvas]) {
+      canvas.width = Math.max(1, Math.round(pageWidth * pixelRatio))
+      canvas.height = Math.max(1, Math.round(pageHeight * pixelRatio))
+      canvas.style.width = `${pageWidth}px`
+      canvas.style.height = `${pageHeight}px`
+      }
+      highlighterCanvas.className = 'score-reader-ink score-reader-highlighter'
+      inkCanvas.className = 'score-reader-ink'
+      pageContent.append(scoreSvg, highlighterCanvas, inkCanvas)
+      pageContainer.append(pageContent)
+      pagesContainer.append(pageContainer)
+      activePageContentRef.current = pageContent
+
+      annotations.pages.find((page) => page.pageNumber === currentPage)?.strokes.forEach((stroke) => {
+      if (stroke.tool === 'highlighter') drawStroke(highlighterContext, highlighterCanvas, stroke)
+      else drawStroke(inkCanvasContext, inkCanvas, stroke)
+      })
+      enableInk(
+      pageContainer,
+      highlighterCanvas,
+      highlighterContext,
+      inkCanvas,
+      inkCanvasContext,
+      scoreId,
+      currentPage,
+      annotations,
+      inputModeRef,
+      pointerKindsRef,
+      )
+    } catch (error) {
+      pagesContainer.replaceChildren()
+      setErrorMessage(error instanceof Error ? error.message : 'The MusicXML page could not be displayed.')
+    }
+
+    return () => {
+      activePageContentRef.current = null
+      pagesContainer.replaceChildren()
+    }
+  }, [annotationsReady, currentPage, score?.format, scoreId, viewportRevision])
+
+  useEffect(() => {
+    if (!fileUrl || !score || !pagesContainerRef.current) return
 
     const pagesContainer = pagesContainerRef.current
     const observer = new ResizeObserver(() => {
@@ -140,10 +332,10 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
     observer.observe(pagesContainer)
 
     return () => observer.disconnect()
-  }, [fileUrl, score?.format])
+  }, [fileUrl, score])
 
   useEffect(() => {
-    if (!annotationsReady || !pdfRef.current || !annotationsRef.current || !pagesContainerRef.current) return
+    if (!annotationsReady || score?.format !== 'pdf' || !pdfRef.current || !annotationsRef.current || !pagesContainerRef.current) return
 
     let cancelled = false
     const pdf = pdfRef.current
@@ -205,10 +397,19 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
         const pdfCanvas = cloneCanvas(cachedPdfCanvas)
         const pageContainer = document.createElement('div')
         const pageContent = document.createElement('div')
+        const highlighterCanvas = document.createElement('canvas')
         const inkCanvas = document.createElement('canvas')
+        const highlighterContext = highlighterCanvas.getContext('2d')
         const inkCanvasContext = inkCanvas.getContext('2d')
-        if (!inkCanvasContext) throw new Error('Could not create an annotation canvas.')
+        if (!highlighterContext || !inkCanvasContext) {
+          throw new Error('Could not create an annotation canvas.')
+        }
 
+        highlighterCanvas.width = pdfCanvas.width
+        highlighterCanvas.height = pdfCanvas.height
+        highlighterCanvas.style.width = pdfCanvas.style.width
+        highlighterCanvas.style.height = pdfCanvas.style.height
+        highlighterCanvas.className = 'score-reader-ink score-reader-highlighter'
         inkCanvas.width = pdfCanvas.width
         inkCanvas.height = pdfCanvas.height
         inkCanvas.style.width = pdfCanvas.style.width
@@ -220,27 +421,31 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
         pageContent.style.transform =
           `translate(${panRef.current.x}px, ${panRef.current.y}px) scale(${zoomRef.current})`
         pageContainer.className = 'score-reader-page'
-        pageContent.append(pdfCanvas, inkCanvas)
+        pageContent.append(pdfCanvas, highlighterCanvas, inkCanvas)
         pageContainer.append(pageContent)
         pagesContainer.append(pageContainer)
         activePageContentRef.current = pageContent
 
         annotations.pages.find((candidate) => candidate.pageNumber === currentPage)?.strokes.forEach(
-          (stroke) => drawStroke(inkCanvasContext, inkCanvas, stroke),
+          (stroke) => {
+            if (stroke.tool === 'highlighter') {
+              drawStroke(highlighterContext, highlighterCanvas, stroke)
+            } else {
+              drawStroke(inkCanvasContext, inkCanvas, stroke)
+            }
+          },
         )
         enableInk(
           pageContainer,
+          highlighterCanvas,
+          highlighterContext,
           inkCanvas,
           inkCanvasContext,
           scoreId,
           currentPage,
           annotations,
           inputModeRef,
-          () => {
-            if (inputModeRef.current !== 'touch') return
-            inputModeRef.current = 'pen'
-            setInputMode('pen')
-          },
+          pointerKindsRef,
         )
 
         // Keep navigation immediate after the first page by filling the cache
@@ -263,11 +468,31 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
       activePageContentRef.current = null
       pagesContainer.replaceChildren()
     }
-  }, [annotationsReady, currentPage, scoreId, viewportRevision])
+  }, [annotationsReady, currentPage, score?.format, scoreId, viewportRevision])
 
   function navigatePage(direction: -1 | 1) {
     setCurrentPage((page) => Math.max(1, Math.min(pageCount, page + direction)))
   }
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+
+      const target = event.target as HTMLElement | null
+      if (target?.isContentEditable ||
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT') return
+
+      event.preventDefault()
+      const direction = event.key === 'ArrowLeft' ? -1 : 1
+      setCurrentPage((page) => Math.max(1, Math.min(pageCount, page + direction)))
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [pageCount])
 
   function updateViewport(zoom: number, pan: { x: number; y: number }) {
     const nextPan = zoom === 1 ? { x: 0, y: 0 } : pan
@@ -278,57 +503,101 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
   }
 
   return (
-    <div className={'score-reader score-reader-' + inputMode}>
-      <header className="score-reader-header">
-        <button type="button" onClick={onBack}>
-          Back
-        </button>
-        <button
-          className={inputMode === 'pen' ? 'score-reader-mode-active' : ''}
-          type="button"
-          onClick={() => {
-            inputModeRef.current = 'pen'
-            setInputMode('pen')
-          }}
-        >
-          Pen
-        </button>
-        <button
-          className={inputMode === 'touch' ? 'score-reader-mode-active' : ''}
-          type="button"
-          onClick={() => {
-            inputModeRef.current = 'touch'
-            setInputMode('touch')
-          }}
-        >
-          Touch
-        </button>
-        <button
-          className={inputMode === 'eraser' ? 'score-reader-mode-active' : ''}
-          type="button"
-          onClick={() => {
-            inputModeRef.current = 'eraser'
-            setInputMode('eraser')
-          }}
-        >
-          Eraser
-        </button>
-      </header>
+    <div
+      className={'score-reader score-reader-' + inputMode}
+      onPointerDownCapture={(event) => {
+        const pointerKind = getPointerKind(event)
+        pointerKindsRef.current.set(event.pointerId, pointerKind)
+        // A pen contact should reveal the controls regardless of which reader
+        // layer is under it (score, status text, or an overlay).
+        if (pointerKindsRef.current.get(event.pointerId) === 'stylus') showHeader()
+      }}
+    >
+      <div
+        className={`score-reader-header-shell${isHeaderVisible ? '' : ' score-reader-header-shell-hidden'}`}
+        onPointerDown={showHeader}
+      >
+        <PageHeader
+          title={score?.title}
+          actions={
+            <>
+              <IconButton
+                icon={ArrowBendUpLeftIcon}
+                onClick={onBack}
+                variant='primary'
+                label="Back"
+              />
+              <IconButton
+                icon={HandIcon}
+                label="Touch"
+                variant="primary"
+                className={inputMode === 'touch' ? 'score-reader-mode-active' : ''}
+                onClick={() => {
+                  inputModeRef.current = 'touch'
+                  setInputMode('touch')
+                }}
+              />
+              <IconButton
+                icon={PencilSimpleIcon}
+                label="Pen"
+                variant="primary"
+                className={inputMode === 'pen' ? 'score-reader-mode-active' : ''}
+                onClick={() => {
+                  inputModeRef.current = 'pen'
+                  setInputMode('pen')
+                }}
+              />
+              <IconButton
+                icon={HighlighterIcon}
+                label="Highlighter"
+                variant="primary"
+                className={inputMode === 'highlighter' ? 'score-reader-mode-active' : ''}
+                onClick={() => {
+                  inputModeRef.current = 'highlighter'
+                  setInputMode('highlighter')
+                }}
+              />
+              <IconButton
+                icon={EraserIcon}
+                label="Eraser"
+                variant="primary"
+                className={inputMode === 'eraser' ? 'score-reader-mode-active' : ''}
+                onClick={() => {
+                  inputModeRef.current = 'eraser'
+                  setInputMode('eraser')
+                }}
+              />
+            </>
+          }
+        />
+      </div>
 
       {errorMessage && <p className="score-reader-error" role="alert">{errorMessage}</p>}
-      {score?.format === 'pdf' && (
+      {isRenderingMusicXml && <p className="score-reader-status" role="status">Rendering score…</p>}
+      <div
+        ref={musicXmlStagingRef}
+        className="score-reader-musicxml-staging"
+        aria-hidden="true"
+      />
+      {score?.format && (
         <div
           ref={pagesContainerRef}
           className="score-reader-pages"
           onPointerDown={(event) => {
-            if (event.pointerType === 'touch') {
-              // Keep the browser from starting its own page-level pinch gesture.
-              // The score reader owns touch gestures so that only the score
-              // content changes scale and the header remains fixed.
+            showHeader()
+            const pointerKind = pointerKindsRef.current.get(event.pointerId) ?? getPointerKind(event)
+            const isNavigationPointer = inputModeRef.current === 'touch' &&
+              pointerKind === 'touch'
+            if (isNavigationPointer) {
+              // Keep the browser from starting its own page-level gesture.
+              // The score reader owns touch gestures so that
+              // only the score content changes scale and the header remains fixed.
               event.preventDefault()
               event.currentTarget.setPointerCapture(event.pointerId)
-              touchPointsRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
-              if (touchPointsRef.current.size === 2) {
+              if (pointerKind === 'touch') {
+                touchPointsRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+              }
+              if (pointerKind === 'touch' && touchPointsRef.current.size === 2) {
                 const points = [...touchPointsRef.current.values()]
                 const first = points[0]
                 const second = points[1]
@@ -347,7 +616,7 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
                   panStartRef.current = null
                   navigationStartRef.current = undefined
                 }
-              } else if (zoomRef.current > 1) {
+              } else if (pointerKind === 'touch' && zoomRef.current > 1) {
                 panStartRef.current = {
                   x: event.clientX,
                   y: event.clientY,
@@ -355,12 +624,13 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
                 }
               }
             }
-            if (event.pointerType === 'pen' ||
-              (event.pointerType === 'mouse' && inputModeRef.current !== 'touch')) return
-            navigationStartRef.current = { x: event.clientX, y: event.clientY }
+            if (isNavigationPointer) {
+              navigationStartRef.current = { x: event.clientX, y: event.clientY }
+            }
           }}
           onPointerMove={(event) => {
-            if (event.pointerType !== 'touch') return
+            if (pointerKindsRef.current.get(event.pointerId) !== 'touch' ||
+              inputModeRef.current !== 'touch') return
             event.preventDefault()
             const points = touchPointsRef.current
             if (!points.has(event.pointerId)) return
@@ -393,20 +663,27 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
               updateViewport(nextZoom, nextPan)
               event.preventDefault()
             } else if (panStartRef.current && points.size === 1 && zoomRef.current > 1) {
-            const panStart = panStartRef.current
-            const nextPan = {
-              x: panStart.pan.x + event.clientX - panStart.x,
-              y: panStart.pan.y + event.clientY - panStart.y,
-            }
-            if (Math.hypot(event.clientX - panStart.x, event.clientY - panStart.y) > 4) {
-              wasPanningRef.current = true
-            }
-            updateViewport(zoomRef.current, nextPan)
-            event.preventDefault()
+              const panStart = panStartRef.current
+              const nextPan = {
+                x: panStart.pan.x + event.clientX - panStart.x,
+                y: panStart.pan.y + event.clientY - panStart.y,
+              }
+              if (Math.hypot(event.clientX - panStart.x, event.clientY - panStart.y) > 4) {
+                wasPanningRef.current = true
+              }
+              updateViewport(zoomRef.current, nextPan)
+              event.preventDefault()
             }
           }}
           onPointerUp={(event) => {
-            if (event.pointerType === 'touch') {
+            const pointerKind = pointerKindsRef.current.get(event.pointerId) ?? getPointerKind(event)
+            pointerKindsRef.current.delete(event.pointerId)
+            const isNavigationPointer = inputModeRef.current === 'touch' &&
+              pointerKind === 'touch'
+            if (isNavigationPointer && event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId)
+            }
+            if (pointerKind === 'touch') {
               if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                 event.currentTarget.releasePointerCapture(event.pointerId)
               }
@@ -427,8 +704,7 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
             }
             const start = navigationStartRef.current
             navigationStartRef.current = undefined
-            if (!start || event.pointerType === 'pen' ||
-              (event.pointerType === 'mouse' && inputModeRef.current !== 'touch')) return
+            if (!start || pointerKind !== 'touch') return
 
             const horizontalDistance = event.clientX - start.x
             const verticalDistance = event.clientY - start.y
@@ -436,11 +712,22 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
               Math.abs(horizontalDistance) > Math.abs(verticalDistance)) {
               navigatePage(horizontalDistance < 0 ? 1 : -1)
             } else if (Math.abs(horizontalDistance) < 20 && Math.abs(verticalDistance) < 20) {
-              navigatePage(event.clientX < window.innerWidth / 2 ? -1 : 1)
+              const edgeZoneWidth = Math.min(120, window.innerWidth * 0.2)
+              const isEdgeTap = event.clientX <= edgeZoneWidth ||
+                event.clientX >= window.innerWidth - edgeZoneWidth
+              if (isEdgeTap) {
+                navigatePage(event.clientX < window.innerWidth / 2 ? -1 : 1)
+              } else {
+                showHeader()
+              }
             }
           }}
           onPointerCancel={(event) => {
-            if (event.pointerType === 'touch' && event.currentTarget.hasPointerCapture(event.pointerId)) {
+            const pointerKind = pointerKindsRef.current.get(event.pointerId) ?? getPointerKind(event)
+            const isNavigationPointer = inputModeRef.current === 'touch' &&
+              pointerKind === 'touch'
+            if (isNavigationPointer &&
+              event.currentTarget.hasPointerCapture(event.pointerId)) {
               event.currentTarget.releasePointerCapture(event.pointerId)
             }
             navigationStartRef.current = undefined
@@ -449,6 +736,7 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
             touchPointsRef.current.clear()
             pinchStartRef.current = null
             wasPinchingRef.current = false
+            pointerKindsRef.current.delete(event.pointerId)
           }}
           onWheel={(event) => {
             if (!event.ctrlKey) return
@@ -458,7 +746,6 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
           }}
         />
       )}
-      {pageCount > 0 && <span className="score-reader-page-count">{currentPage} / {pageCount}</span>}
     </div>
   )
 }
@@ -476,17 +763,35 @@ function cloneCanvas(source: HTMLCanvasElement) {
   return clone
 }
 
+function getSvgViewBox(svg: SVGSVGElement) {
+  const viewBox = svg.viewBox.baseVal
+  if (viewBox.width > 0 && viewBox.height > 0) {
+    return { width: viewBox.width, height: viewBox.height }
+  }
+
+  const width = Number.parseFloat(svg.getAttribute('width') ?? '')
+  const height = Number.parseFloat(svg.getAttribute('height') ?? '')
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new Error('MusicXML renderer returned a page with no dimensions.')
+  }
+  return { width, height }
+}
+
 function enableInk(
   eventTarget: HTMLDivElement,
+  highlighterCanvas: HTMLCanvasElement,
+  highlighterContext: CanvasRenderingContext2D,
   canvas: HTMLCanvasElement,
   context: CanvasRenderingContext2D,
   scoreId: string,
   pageNumber: number,
   annotations: AnnotationDocument,
-  inputModeRef: { current: 'pen' | 'touch' | 'eraser' },
-  onPenDetected: () => void,
+  inputModeRef: { current: ReaderInputMode },
+  pointerKindsRef: { current: Map<number, PointerKind> },
 ) {
   let points: Point[] = []
+  let strokeMode: 'draw' | 'erase' | undefined
+  let strokeTool: 'pen' | 'highlighter' = 'pen'
 
   function getPoint(event: PointerEvent): Point {
     const bounds = canvas.getBoundingClientRect()
@@ -502,34 +807,44 @@ function enableInk(
     const current = points[points.length - 1]
     if (!previous || !current) return
 
-    context.beginPath()
-    context.moveTo(previous.x * canvas.width, previous.y * canvas.height)
-    context.lineTo(current.x * canvas.width, current.y * canvas.height)
-    context.strokeStyle = '#000000'
-    context.lineWidth = 3
-    context.lineCap = 'round'
-    context.lineJoin = 'round'
-    context.stroke()
+    const targetContext = strokeTool === 'highlighter' ? highlighterContext : context
+    const targetCanvas = strokeTool === 'highlighter' ? highlighterCanvas : canvas
+    targetContext.beginPath()
+    targetContext.moveTo(previous.x * targetCanvas.width, previous.y * targetCanvas.height)
+    targetContext.lineTo(current.x * targetCanvas.width, current.y * targetCanvas.height)
+    targetContext.strokeStyle = strokeTool === 'highlighter' ? '#ffeb3b' : '#000000'
+    targetContext.lineWidth = strokeTool === 'highlighter' ? 18 : 3
+    targetContext.globalAlpha = 1
+    targetContext.lineCap = 'round'
+    targetContext.lineJoin = 'round'
+    targetContext.stroke()
   }
 
   eventTarget.addEventListener('pointerdown', (event) => {
-    // Pointer Events identify active styluses as `pen` and fingers as `touch`.
-    // Never treat a touch contact as ink, even when Pen or Eraser is selected;
-    // this is what provides the palm/finger rejection behavior.
-    if (event.pointerType === 'touch') return
-
-    if (event.pointerType === 'pen') {
-      onPenDetected()
-    } else if (event.pointerType !== 'mouse' || inputModeRef.current === 'touch') {
-      // Mouse input remains useful for desktop testing when a drawing mode is
-      // selected. Unknown pointer types are ignored rather than risking ink.
+    const pointerKind = pointerKindsRef.current.get(event.pointerId) ?? getPointerKind(event)
+    // Styluses (including mouse events synthesized by WebKitGTK for the
+    // stylus) always ink, even when Touch mode is selected. Touch input inks
+    // only in Pen/Eraser modes; Touch mode reserves it for navigation.
+    if (pointerKind === 'stylus') {
+      strokeMode = inputModeRef.current === 'eraser' ? 'erase' : 'draw'
+      strokeTool = inputModeRef.current === 'highlighter' ? 'highlighter' : 'pen'
+      // A stylus is always an annotation input, even while Touch mode is
+      // active. Keep the gesture from bubbling into the reader's touch/mouse
+      // navigation handler after this page starts owning it.
+      event.stopPropagation()
+    } else if (pointerKind === 'touch' || pointerKind === 'mouse') {
+      if (inputModeRef.current === 'touch') return
+      strokeMode = inputModeRef.current === 'eraser' ? 'erase' : 'draw'
+      strokeTool = inputModeRef.current === 'highlighter' ? 'highlighter' : 'pen'
+    } else {
+      // Unknown pointer types are ignored rather than risking ink.
       return
     }
 
     event.preventDefault()
     eventTarget.setPointerCapture(event.pointerId)
     const point = getPoint(event)
-    if (inputModeRef.current === 'eraser') {
+    if (strokeMode === 'erase') {
       eraseAtPoint(point)
     } else {
       points = [point]
@@ -540,12 +855,14 @@ function enableInk(
     if (!eventTarget.hasPointerCapture(event.pointerId)) return
     eventTarget.releasePointerCapture(event.pointerId)
     points = []
+    strokeMode = undefined
+    strokeTool = 'pen'
   })
 
   eventTarget.addEventListener('pointermove', (event) => {
     if (!eventTarget.hasPointerCapture(event.pointerId)) return
     event.preventDefault()
-    if (inputModeRef.current === 'eraser') {
+    if (strokeMode === 'erase') {
       eraseAtPoint(getPoint(event))
       return
     }
@@ -556,13 +873,13 @@ function enableInk(
   eventTarget.addEventListener('pointerup', (event) => {
     if (!eventTarget.hasPointerCapture(event.pointerId)) return
     eventTarget.releasePointerCapture(event.pointerId)
-    if (inputModeRef.current === 'pen' && points.length > 1) {
+    if (strokeMode === 'draw' && points.length > 1) {
       const stroke: Stroke = {
         id: crypto.randomUUID(),
-        tool: 'pen',
-        color: '#000000',
-        width: 3,
-        opacity: 1,
+        tool: strokeTool,
+        color: strokeTool === 'highlighter' ? '#ffeb3b' : '#000000',
+        width: strokeTool === 'highlighter' ? 18 : 3,
+        opacity: strokeTool === 'highlighter' ? 0.35 : 1,
         points,
         createdAt: new Date().toISOString(),
       }
@@ -572,6 +889,8 @@ function enableInk(
       else annotations.pages.push({ pageNumber, strokes: [stroke] })
     }
     points = []
+    strokeMode = undefined
+    strokeTool = 'pen'
   })
 
   function eraseAtPoint(point: Point) {
@@ -588,10 +907,49 @@ function enableInk(
 
     if (!erasedStroke) return
     page.strokes = page.strokes.filter((stroke) => stroke.id !== erasedStroke.id)
+    highlighterContext.clearRect(0, 0, highlighterCanvas.width, highlighterCanvas.height)
     context.clearRect(0, 0, canvas.width, canvas.height)
-    page.strokes.forEach((stroke) => drawStroke(context, canvas, stroke))
+    page.strokes.forEach((stroke) => {
+      if (stroke.tool === 'highlighter') {
+        drawStroke(highlighterContext, highlighterCanvas, stroke)
+      } else {
+        drawStroke(context, canvas, stroke)
+      }
+    })
     void cadence.services.annotations.deleteStroke(scoreId, pageNumber, erasedStroke.id).catch(() => undefined)
   }
+}
+
+function getPointerKind(event: {
+  pointerType: string
+  pressure: number
+  width: number
+  height: number
+}): PointerKind {
+  if (isStylusPointer(event)) return 'stylus'
+  if (event.pointerType === 'touch') return 'touch'
+  if (event.pointerType === 'mouse') return 'mouse'
+  return 'unknown'
+}
+
+function isStylusPointer(event: {
+  pointerType: string
+  pressure: number
+  width: number
+  height: number
+}) {
+  // WebKitGTK reports this Wacom stylus as a mouse, including the same
+  // pressure value as a physical mouse. Treat mouse input as stylus input so
+  // it remains usable for annotation in Touch mode.
+  if (event.pointerType === 'pen' || event.pointerType === 'mouse') return true
+
+  // Some Linux/WebView input stacks expose an active stylus as `touch`.
+  // Contact size is the useful signal in that case: a stylus contact is
+  // typically only a few CSS pixels, while a finger is much larger. Do not
+  // require pressure here because WebView may report zero on pointerdown.
+  return event.pointerType === 'touch' &&
+    event.width > 0 && event.width <= 4 &&
+    event.height > 0 && event.height <= 4
 }
 
 function distanceToSegment(point: Point, start: Point, end: Point) {
@@ -628,9 +986,12 @@ function drawStroke(
     if (index === 0) context.moveTo(x, y)
     else context.lineTo(x, y)
   })
-  context.strokeStyle = '#000000'
-  context.lineWidth = stroke.width
-  context.globalAlpha = stroke.opacity
+  const isHighlighter = stroke.tool === 'highlighter'
+  context.strokeStyle = isHighlighter ? '#ffeb3b' : stroke.color
+  context.lineWidth = isHighlighter ? Math.max(stroke.width, 18) : stroke.width
+  // Highlighters are rendered into a separate opaque mask canvas. The canvas
+  // itself supplies the fixed transparency so overlapping marks do not stack.
+  context.globalAlpha = isHighlighter ? 1 : stroke.opacity
   context.lineCap = 'round'
   context.lineJoin = 'round'
   context.stroke()

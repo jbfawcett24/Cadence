@@ -3,11 +3,12 @@ import { css } from '@emotion/react'
 import { theme } from './theme'
 
 interface PageHeaderProps {
-  title: string,
+  title: string | undefined,
+  center?: ReactNode,
   actions: ReactNode
 }
 
-export default function PageHeader({ title, actions }: PageHeaderProps) {
+export default function PageHeader({ title, center, actions }: PageHeaderProps) {
   const headerRef = useRef<HTMLElement>(null)
   const [isStuck, setIsStuck] = useState(false)
 
@@ -39,9 +40,9 @@ export default function PageHeader({ title, actions }: PageHeaderProps) {
         position: sticky;
         z-index: 10;
         top: 0;
-        display: flex;
+        display: grid;
         align-items: center;
-        justify-content: space-between;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
         width: ${isStuck ? '100%' : 'auto'};
         margin: ${isStuck ? 0 : `${theme.spacing.xl} ${theme.spacing.xl} 0`};
         padding: ${isStuck ? theme.spacing.small : theme.spacing.medium};
@@ -62,6 +63,16 @@ export default function PageHeader({ title, actions }: PageHeaderProps) {
       >{title}</h1>
       <div
         css={css`
+          grid-column: 2;
+          justify-self: center;
+        `}
+      >
+        {center}
+      </div>
+      <div
+        css={css`
+          grid-column: 3;
+          justify-self: end;
           display: flex;
           align-items: center;
           gap: 0.75rem;

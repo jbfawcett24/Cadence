@@ -1,16 +1,13 @@
-import { useRef, useState } from 'react'
 import {
-  CopyIcon,
   DotsThreeOutlineVerticalIcon,
   FolderIcon,
-  PencilSimpleIcon,
   ScrollIcon,
-  TrashIcon,
 } from '@phosphor-icons/react'
 import { css } from '@emotion/react'
 import MenuOverlay from './MenuOverlay'
 import type { ScoreCardProps } from './ScoreCard'
 import { theme } from './theme'
+import { useScoreItemMenu } from './useScoreItemMenu'
 
 export default function ScoreRow({
   item,
@@ -26,38 +23,11 @@ export default function ScoreRow({
   onDrop,
   isDropTarget = false,
 }: ScoreCardProps) {
-  const [isMenuOpen, setIsMenuOpen] = useState(false)
-  const menuButtonRef = useRef<HTMLButtonElement>(null)
-
-  const menuItems = [
-    {
-      name: 'Rename',
-      icon: PencilSimpleIcon,
-      onClick: () => {
-        setIsMenuOpen(false)
-        onRename?.()
-      },
-    },
-    ...(item.type === 'score'
-      ? [{
-        name: 'Duplicate',
-        icon: CopyIcon,
-        onClick: () => {
-          setIsMenuOpen(false)
-          onDuplicate?.()
-        },
-      }]
-      : []),
-    {
-      name: 'Delete',
-      danger: true,
-      icon: TrashIcon,
-      onClick: () => {
-        setIsMenuOpen(false)
-        onDelete?.()
-      },
-    },
-  ]
+  const { isMenuOpen, setIsMenuOpen, menuButtonRef, menuItems } = useScoreItemMenu(item, {
+    onRename,
+    onDuplicate,
+    onDelete,
+  })
 
   return (
     <div
