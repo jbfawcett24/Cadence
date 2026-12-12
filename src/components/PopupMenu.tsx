@@ -12,7 +12,7 @@ export interface PopupMenuProps {
   fixed?: boolean
 }
 
-export default function PopupMenu({ open, onClose, anchorRef, children, width = '128px', fixed = false }: PopupMenuProps) {
+export default function PopupMenu({ open, onClose, anchorRef, children, width = '176px', fixed = false }: PopupMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
   const [isMounted, setIsMounted] = useState(false)
   const [isVisible, setIsVisible] = useState(false)
@@ -53,8 +53,11 @@ export default function PopupMenu({ open, onClose, anchorRef, children, width = 
       )
 
       if (fixed) {
+        const preferredTop = anchorRect.bottom
+        const opensAbove = preferredTop + menu.offsetHeight > window.innerHeight - viewportPadding &&
+          anchorRect.top - menu.offsetHeight >= viewportPadding
         setMenuPosition({
-          top: anchorRect.bottom,
+          top: opensAbove ? anchorRect.top - menu.offsetHeight : preferredTop,
           left: clampedLeft,
         })
         return

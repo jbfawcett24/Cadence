@@ -7,13 +7,18 @@ import { css } from '@emotion/react'
 import MenuOverlay from './MenuOverlay'
 import type { ScoreCardProps } from './ScoreCard'
 import { theme } from './theme'
-import { useScoreItemMenu } from './useScoreItemMenu'
+import { useScoreItemMenu, type ScoreItemMenuMode } from './useScoreItemMenu'
+
+type ScoreRowProps = ScoreCardProps & {
+  menuMode?: ScoreItemMenuMode
+  menuFixed?: boolean
+}
 
 export default function ScoreRow({
   item,
   onClick,
   onRename,
-  onDuplicate,
+  onAddToSetlist,
   onDelete,
   draggable,
   onDragStart,
@@ -22,12 +27,15 @@ export default function ScoreRow({
   onDragLeave,
   onDrop,
   isDropTarget = false,
-}: ScoreCardProps) {
+  showMenu = true,
+  menuMode = 'library',
+  menuFixed = false,
+}: ScoreRowProps) {
   const { isMenuOpen, setIsMenuOpen, menuButtonRef, menuItems } = useScoreItemMenu(item, {
     onRename,
-    onDuplicate,
+    onAddToSetlist,
     onDelete,
-  })
+  }, menuMode)
 
   return (
     <div
@@ -116,7 +124,7 @@ export default function ScoreRow({
         {item.type === 'score' ? item.score.title : item.folder.name}
       </button>
 
-      <button
+      {showMenu && <button
         ref={menuButtonRef}
         type="button"
         aria-label="Open row menu"
@@ -152,14 +160,15 @@ export default function ScoreRow({
         `}
       >
         <DotsThreeOutlineVerticalIcon />
-      </button>
+      </button>}
 
-      <MenuOverlay
+      {showMenu && <MenuOverlay
         open={isMenuOpen}
         onClose={() => setIsMenuOpen(false)}
         anchorRef={menuButtonRef}
         items={menuItems}
-      />
+        fixed={menuFixed}
+      />}
     </div>
   )
 }

@@ -12,7 +12,7 @@ import { useScoreItemMenu } from './useScoreItemMenu'
 
 export type ScoreCardActions = {
   onRename?: () => void
-  onDuplicate?: () => void
+  onAddToSetlist?: () => void
   onDelete?: () => void
 }
 
@@ -31,22 +31,24 @@ export type ScoreCardProps =
     item: { type: 'score'; score: Score }
     onClick?: () => void
     onRename?: ScoreCardActions['onRename']
-    onDuplicate?: ScoreCardActions['onDuplicate']
+    onAddToSetlist?: ScoreCardActions['onAddToSetlist']
     onDelete?: ScoreCardActions['onDelete']
+    showMenu?: boolean
   }
   | ScoreCardDragProps & {
     item: { type: 'folder'; folder: Folder }
     onClick?: () => void
     onRename?: ScoreCardActions['onRename']
-    onDuplicate?: ScoreCardActions['onDuplicate']
+    onAddToSetlist?: ScoreCardActions['onAddToSetlist']
     onDelete?: ScoreCardActions['onDelete']
+    showMenu?: boolean
   }
 
 export default function ScoreCard({
   item,
   onClick,
   onRename,
-  onDuplicate,
+  onAddToSetlist,
   onDelete,
   draggable,
   onDragStart,
@@ -58,7 +60,7 @@ export default function ScoreCard({
 }: ScoreCardProps) {
   const { isMenuOpen, setIsMenuOpen, menuButtonRef, menuItems } = useScoreItemMenu(item, {
     onRename,
-    onDuplicate,
+    onAddToSetlist,
     onDelete,
   })
 

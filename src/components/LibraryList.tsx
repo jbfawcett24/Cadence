@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type DragEvent, type FormEvent }
 import { css } from '@emotion/react'
 import Fuse from 'fuse.js'
 import { createFrontendApi } from '../app/frontendApi'
-import type { LibraryFolderNode, Score } from '../shared/types'
+import type { LibraryFolderNode, Score, Setlist } from '../shared/types'
 import ScoreCard from './ScoreCard'
 import ScoreRow from './ScoreRow'
 import DragOverlay from './DragOverlay'
@@ -10,6 +10,7 @@ import { theme } from './theme'
 import Modal from './Modal'
 import Button from './Button'
 import FormInput from './FormInput'
+import { setTransparentDragImage } from './dragUtils'
 
 const cadence = createFrontendApi()
 
@@ -252,11 +253,41 @@ export default function LibraryList({
     }
   }
 
+  async function addToSetlist(scoreId: string) {
+    try {
+      const setlists = await cadence.services.setlists.listSetlists()
+      const existing = setlists[0]
+      const now = new Date().toISOString()
+      const setlist: Setlist = existing ?? {
+        id: crypto.randomUUID(),
+        name: 'Setlist',
+        scoreIds: [],
+        createdAt: now,
+        updatedAt: now,
+      }
+
+      if (setlist.scoreIds.includes(scoreId)) {
+        setErrorMessage('That score is already in the setlist.')
+        return
+      }
+
+      const updated = { ...setlist, scoreIds: [...setlist.scoreIds, scoreId], updatedAt: now }
+      if (existing) await cadence.services.setlists.updateSetlist(updated)
+      else await cadence.services.setlists.createSetlist(updated)
+      setErrorMessage('')
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'The score could not be added to the setlist.')
+    }
+  }
+
   function itemActions(item: EditableItem) {
-    return {
+    const actions = {
       onRename: () => beginRename(item),
       onDelete: () => beginDelete(item),
     }
+    return item.type === 'score'
+      ? { ...actions, onAddToSetlist: () => void addToSetlist(item.id) }
+      : actions
   }
 
   function renderFolder(folder: LibraryFolderNode) {
@@ -465,18 +496,6 @@ export default function LibraryList({
       </div>
     </>
   )
-}
-
-function setTransparentDragImage(event: DragEvent<HTMLDivElement>) {
-  const transparentImage = document.createElement('canvas')
-  transparentImage.width = 1
-  transparentImage.height = 1
-  transparentImage.style.position = 'fixed'
-  transparentImage.style.top = '-1000px'
-  transparentImage.style.left = '-1000px'
-  document.body.appendChild(transparentImage)
-  event.dataTransfer.setDragImage(transparentImage, 0, 0)
-  window.setTimeout(() => transparentImage.remove(), 0)
 }
 
 function findFolderNode(nodes: LibraryFolderNode[], folderId: string): LibraryFolderNode | undefined {

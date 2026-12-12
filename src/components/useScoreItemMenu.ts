@@ -1,9 +1,5 @@
 import { useRef, useState } from 'react'
-import {
-  CopyIcon,
-  PencilSimpleIcon,
-  TrashIcon,
-} from '@phosphor-icons/react'
+import { ListPlusIcon, PencilSimpleIcon, TrashIcon } from '@phosphor-icons/react'
 import type { ScoreCardProps } from './ScoreCard'
 import type { MenuItem } from './MenuOverlay'
 
@@ -11,16 +7,32 @@ type ScoreItem = ScoreCardProps['item']
 
 interface ScoreItemMenuActions {
   onRename?: () => void
-  onDuplicate?: () => void
+  onAddToSetlist?: () => void
   onDelete?: () => void
 }
 
-export function useScoreItemMenu(item: ScoreItem, actions: ScoreItemMenuActions) {
+export type ScoreItemMenuMode = 'library' | 'remove'
+
+export function useScoreItemMenu(
+  item: ScoreItem,
+  actions: ScoreItemMenuActions,
+  mode: ScoreItemMenuMode = 'library',
+) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
 
   const closeMenu = () => setIsMenuOpen(false)
-  const menuItems: MenuItem[] = [
+  const menuItems: MenuItem[] = mode === 'remove'
+    ? [{
+      name: 'Remove from setlist',
+      danger: true,
+      icon: TrashIcon,
+      onClick: () => {
+        closeMenu()
+        actions.onDelete?.()
+      },
+    }]
+    : [
     {
       name: 'Rename',
       icon: PencilSimpleIcon,
@@ -31,11 +43,11 @@ export function useScoreItemMenu(item: ScoreItem, actions: ScoreItemMenuActions)
     },
     ...(item.type === 'score'
       ? [{
-        name: 'Duplicate',
-        icon: CopyIcon,
+        name: 'Add to setlist',
+        icon: ListPlusIcon,
         onClick: () => {
           closeMenu()
-          actions.onDuplicate?.()
+          actions.onAddToSetlist?.()
         },
       }]
       : []),
@@ -48,7 +60,7 @@ export function useScoreItemMenu(item: ScoreItem, actions: ScoreItemMenuActions)
         actions.onDelete?.()
       },
     },
-  ]
+    ]
 
   return {
     isMenuOpen,

@@ -7,7 +7,7 @@ import { createFrontendApi } from './app/frontendApi'
 import LibraryList from './components/LibraryList'
 import ScoreReader from './components/ScoreReader'
 import IconButton from './components/IconButton'
-import { ArrowBendUpLeftIcon, FilePlusIcon, FolderPlusIcon, GridFourIcon, ListBulletsIcon, XIcon } from '@phosphor-icons/react'
+import { ArrowBendUpLeftIcon, FilePlusIcon, FolderPlusIcon, GridFourIcon, ListBulletsIcon, PlaylistIcon, XIcon } from '@phosphor-icons/react'
 import Modal from './components/Modal.tsx'
 import Button from './components/Button.tsx'
 import ImportScoreForm from './components/ImportScoreForm'
@@ -15,6 +15,7 @@ import Toast from './components/Toast'
 import FormInput from './components/FormInput'
 import type { LibraryFolderNode } from './shared/types'
 import SearchBar from './components/SearchBar.tsx'
+import SetlistModal from './components/SetlistModal'
 
 const cadence = createFrontendApi()
 
@@ -33,7 +34,8 @@ export default function App() {
   const [folderPath, setFolderPath] = useState<LibraryFolderNode[]>([])
   const [instrumentOptions, setInstrumentOptions] = useState<string[]>([])
   const [tagOptions, setTagOptions] = useState<string[]>([])
-  const [selectedScoreId, setSelectedScoreId] = useState<string>()
+  const [readerScoreIds, setReaderScoreIds] = useState<string[]>()
+  const [isSetlistOpen, setIsSetlistOpen] = useState(false)
   const [successMessage, setSuccessMessage] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
   const [mode, setMode] = useState<'grid' | 'row'>('grid')
@@ -245,8 +247,8 @@ export default function App() {
     }
   }
 
-  if (selectedScoreId) {
-    return <ScoreReader scoreId={selectedScoreId} onBack={() => setSelectedScoreId(undefined)} />
+  if (readerScoreIds) {
+    return <ScoreReader scoreIds={readerScoreIds} onBack={() => setReaderScoreIds(undefined)} />
   }
 
   return (
@@ -277,6 +279,12 @@ export default function App() {
                 isDropTarget={isBackDropTarget}
               />
             )}
+            <IconButton
+              icon={PlaylistIcon}
+              label="Open setlist"
+              variant="primary"
+              onClick={() => setIsSetlistOpen(true)}
+            />
             <IconButton
               icon={FilePlusIcon}
               label='Import New Score'
@@ -353,6 +361,14 @@ export default function App() {
           onSubmit={handleImport}
         />
       </Modal>
+      <SetlistModal
+        open={isSetlistOpen}
+        onClose={() => setIsSetlistOpen(false)}
+        onOpenSetlist={(scoreIds) => {
+          setIsSetlistOpen(false)
+          setReaderScoreIds(scoreIds)
+        }}
+      />
       <Modal
         open={createFolder}
         title="Create folder"
@@ -389,7 +405,7 @@ export default function App() {
       <LibraryList
         refreshToken={libraryRefreshToken}
         onLibraryChange={() => setLibraryRefreshToken((token) => token + 1)}
-        onSelectScore={setSelectedScoreId}
+        onSelectScore={(scoreId) => setReaderScoreIds([scoreId])}
         onCurrentFolderChange={handleCurrentFolderChange}
         folderPath={folderPath}
         onFolderPathChange={setFolderPath}

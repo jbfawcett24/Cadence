@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { createFrontendApi } from '../app/frontendApi'
 import type { AnnotationDocument, Point, Score, Stroke } from '../shared/types'
@@ -22,14 +22,21 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 const cadence = createFrontendApi()
 
 interface ScoreReaderProps {
-  scoreId: string
+  scoreIds: string[]
   onBack: () => void
 }
 
 type PointerKind = 'stylus' | 'touch' | 'mouse' | 'unknown'
 type ReaderInputMode = 'pen' | 'highlighter' | 'touch' | 'eraser'
+type PrefetchedMusicXml = {
+  score: Score
+  fileUrl: string
+  pages: SVGSVGElement[]
+}
 
-export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
+export default function ScoreReader({ scoreIds, onBack }: ScoreReaderProps) {
+  const [scoreIndex, setScoreIndex] = useState(0)
+  const scoreId = scoreIds[scoreIndex] ?? scoreIds[0] ?? ''
   const [score, setScore] = useState<Score>()
   const [fileUrl, setFileUrl] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
@@ -45,10 +52,12 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
   const inputModeRef = useRef<ReaderInputMode>('touch')
   const pagesContainerRef = useRef<HTMLDivElement>(null)
   const musicXmlStagingRef = useRef<HTMLDivElement>(null)
+  const musicXmlPrefetchStagingRef = useRef<HTMLDivElement>(null)
   const navigationStartRef = useRef<{ x: number; y: number } | undefined>(undefined)
   const pdfRef = useRef<PDFDocumentProxy | null>(null)
   const musicXmlRef = useRef<OpenSheetMusicDisplay | null>(null)
   const musicXmlPagesRef = useRef<SVGSVGElement[]>([])
+  const musicXmlPrefetchCacheRef = useRef(new Map<string, PrefetchedMusicXml>())
   const annotationsRef = useRef<AnnotationDocument | null>(null)
   const renderedPagesRef = useRef(new Map<number, HTMLCanvasElement>())
   const renderingPagesRef = useRef(new Map<number, Promise<HTMLCanvasElement>>())
@@ -100,10 +109,13 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
 
     async function loadScore() {
       try {
-        const opened = await cadence.openScore(scoreId)
+        const cached = musicXmlPrefetchCacheRef.current.get(scoreId)
+        const opened = cached
+          ? { score: cached.score, filePath: cached.fileUrl }
+          : await cadence.openScore(scoreId)
         if (!cancelled) {
           setScore(opened.score)
-          setFileUrl(convertFileSrc(opened.filePath))
+          setFileUrl(cached?.fileUrl ?? convertFileSrc(opened.filePath))
           setCurrentPage(1)
           setPageCount(0)
           setAnnotationsReady(false)
@@ -134,16 +146,17 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
   }, [panOffset, zoomLevel])
 
   useEffect(() => {
-    if (!fileUrl || score?.format !== 'musicxml' || !musicXmlStagingRef.current) return
+    if (!fileUrl || score?.id !== scoreId || score.format !== 'musicxml' || !musicXmlStagingRef.current) return
 
     let cancelled = false
     const staging = musicXmlStagingRef.current
-    const osmd = new OpenSheetMusicDisplay(staging, {
-      backend: 'svg',
-      autoResize: false,
-      pageFormat: 'A4_P',
-      pageBackgroundColor: '#ffffff',
-    })
+    const prefetched = musicXmlPrefetchCacheRef.current.get(scoreId)
+    const osmd = prefetched ? null : new OpenSheetMusicDisplay(staging, {
+        backend: 'svg',
+        autoResize: false,
+        pageFormat: 'A4_P',
+        pageBackgroundColor: '#ffffff',
+      })
     musicXmlRef.current = osmd
     musicXmlPagesRef.current = []
     setErrorMessage('')
@@ -153,12 +166,23 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
 
     async function loadMusicXml() {
       try {
+        if (prefetched) {
+          const annotations = await cadence.services.annotations.load(scoreId)
+          if (cancelled) return
+          musicXmlPagesRef.current = prefetched.pages
+          annotationsRef.current = annotations
+          setPageCount(prefetched.pages.length)
+          setAnnotationsReady(true)
+          setIsRenderingMusicXml(false)
+          return
+        }
+
         const response = await fetch(fileUrl)
         if (!response.ok) throw new Error(`Could not load MusicXML file (${response.status}).`)
-        await osmd.load(await response.blob())
+        await osmd?.load(await response.blob())
         if (cancelled) return
 
-        osmd.render()
+        osmd?.render()
         const renderedPages = [...staging.querySelectorAll('svg')]
           .filter((svg) => !svg.parentElement?.closest('svg'))
           .map((svg) => svg.cloneNode(true) as SVGSVGElement)
@@ -186,14 +210,68 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
       musicXmlPagesRef.current = []
       annotationsRef.current = null
       musicXmlRef.current = null
-      osmd.destroy()
+      osmd?.destroy()
       staging.replaceChildren()
       setIsRenderingMusicXml(false)
     }
   }, [fileUrl, score?.format, scoreId])
 
   useEffect(() => {
-    if (!fileUrl || score?.format !== 'pdf') return
+    const nextScoreId = scoreIds[scoreIndex + 1]
+    const staging = musicXmlPrefetchStagingRef.current
+    if (!nextScoreId || musicXmlPrefetchCacheRef.current.has(nextScoreId) || !staging) return
+    const stagingElement = staging
+
+    let cancelled = false
+    let osmd: OpenSheetMusicDisplay | undefined
+
+    async function prefetchNextMusicXml() {
+      try {
+        const opened = await cadence.openScore(nextScoreId)
+        if (opened.score.format !== 'musicxml' || cancelled) return
+
+        stagingElement.replaceChildren()
+        osmd = new OpenSheetMusicDisplay(stagingElement, {
+          backend: 'svg',
+          autoResize: false,
+          pageFormat: 'A4_P',
+          pageBackgroundColor: '#ffffff',
+        })
+        const response = await fetch(convertFileSrc(opened.filePath))
+        if (!response.ok) throw new Error(`Could not load MusicXML file (${response.status}).`)
+        await osmd.load(await response.blob())
+        if (cancelled) return
+
+        osmd.render()
+        const pages = [...stagingElement.querySelectorAll('svg')]
+          .filter((svg) => !svg.parentElement?.closest('svg'))
+          .map((svg) => svg.cloneNode(true) as SVGSVGElement)
+        if (pages.length === 0) return
+
+        musicXmlPrefetchCacheRef.current.set(nextScoreId, {
+          score: opened.score,
+          fileUrl: convertFileSrc(opened.filePath),
+          pages,
+        })
+      } catch {
+        // Prefetching is an optimization; normal reader loading handles errors.
+      } finally {
+        osmd?.destroy()
+        osmd = undefined
+        stagingElement.replaceChildren()
+      }
+    }
+
+    void prefetchNextMusicXml()
+    return () => {
+      cancelled = true
+      osmd?.destroy()
+      stagingElement.replaceChildren()
+    }
+  }, [scoreIndex, scoreIds])
+
+  useEffect(() => {
+    if (!fileUrl || score?.id !== scoreId || score.format !== 'pdf') return
 
     let cancelled = false
     const renderedPages = renderedPagesRef.current
@@ -470,9 +548,20 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
     }
   }, [annotationsReady, currentPage, score?.format, scoreId, viewportRevision])
 
-  function navigatePage(direction: -1 | 1) {
-    setCurrentPage((page) => Math.max(1, Math.min(pageCount, page + direction)))
-  }
+  const navigatePage = useCallback((direction: -1 | 1) => {
+    const nextPage = currentPage + direction
+    if (pageCount > 0 && direction === 1 && nextPage > pageCount && scoreIndex < scoreIds.length - 1) {
+      setCurrentPage(1)
+      setScoreIndex((index) => index + 1)
+      return
+    }
+    if (direction === -1 && nextPage < 1 && scoreIndex > 0) {
+      setCurrentPage(1)
+      setScoreIndex((index) => index - 1)
+      return
+    }
+    setCurrentPage(Math.max(1, Math.min(pageCount, nextPage)))
+  }, [currentPage, pageCount, scoreIds.length, scoreIndex])
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -486,13 +575,12 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
         target?.tagName === 'SELECT') return
 
       event.preventDefault()
-      const direction = event.key === 'ArrowLeft' ? -1 : 1
-      setCurrentPage((page) => Math.max(1, Math.min(pageCount, page + direction)))
+      navigatePage(event.key === 'ArrowLeft' ? -1 : 1)
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [pageCount])
+  }, [navigatePage])
 
   function updateViewport(zoom: number, pan: { x: number; y: number }) {
     const nextPan = zoom === 1 ? { x: 0, y: 0 } : pan
@@ -576,6 +664,11 @@ export default function ScoreReader({ scoreId, onBack }: ScoreReaderProps) {
       {isRenderingMusicXml && <p className="score-reader-status" role="status">Rendering score…</p>}
       <div
         ref={musicXmlStagingRef}
+        className="score-reader-musicxml-staging"
+        aria-hidden="true"
+      />
+      <div
+        ref={musicXmlPrefetchStagingRef}
         className="score-reader-musicxml-staging"
         aria-hidden="true"
       />
